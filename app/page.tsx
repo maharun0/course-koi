@@ -63,17 +63,14 @@ function CourseKoiApp() {
 
   const { sorts, toggleSort, sortedData, starredSortedData } = useSorting(filteredData, starredFilteredData);
 
-  const [activeTab, setActiveTabState] = useState<'list' | 'schedule'>('list');
+  const [activeTab, setActiveTabState] = useState<'list' | 'schedule'>('schedule');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
 
   // Sync state with URL param
   useEffect(() => {
     const tabParam = searchParams.get('tab');
-    if (tabParam === 'schedule') { // Only sync if explicit
-      setActiveTabState('schedule');
-    } else {
-      setActiveTabState('list');
-    }
+    // Schedule is the default; the list view is reached via ?tab=list.
+    setActiveTabState(tabParam === 'list' ? 'list' : 'schedule');
   }, [searchParams]);
 
   const setActiveTab = (tab: 'list' | 'schedule') => {
@@ -81,8 +78,8 @@ function CourseKoiApp() {
 
     // Update URL
     const params = new URLSearchParams(searchParams.toString());
-    if (tab === 'schedule') {
-      params.set('tab', 'schedule');
+    if (tab === 'list') {
+      params.set('tab', 'list');
     } else {
       params.delete('tab');
     }
@@ -101,6 +98,11 @@ function CourseKoiApp() {
       setStarredCourses([...starredCourses, course]);
     }
   }, [starredCourses, setStarredCourses, setSelectedStarredCourses]);
+
+  const removeSavedCourse = useCallback((courseCode: string) => {
+    setSavedCourses((prev) => prev.filter((c) => c.courseCode !== courseCode));
+    setActiveCourse((prev) => (prev === courseCode ? null : prev));
+  }, [setSavedCourses, setActiveCourse]);
 
   const changePriority = useCallback((course: CourseRow, priority: number) => {
     setCoursePriorities((prev) => ({
@@ -388,7 +390,7 @@ function CourseKoiApp() {
           >
             <div className="w-full h-full">
               <p className="text-ink-2 mb-4 px-2 hidden">Select from your <strong>Starred</strong> courses to build your weekly schedule.</p>
-              <ScheduleView courses={starredCourses} allCourses={sortedData} savedCourses={savedCourses} starredCourses={starredCourses} toggleStar={toggleStar} />
+              <ScheduleView courses={starredCourses} allCourses={sortedData} savedCourses={savedCourses} starredCourses={starredCourses} toggleStar={toggleStar} courseOptions={courseOptions} addCourse={addCourse} removeCourse={removeSavedCourse} />
             </div>
           </div>
         </div>

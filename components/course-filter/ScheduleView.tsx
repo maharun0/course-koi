@@ -4,7 +4,7 @@ import { useMemo, useState, useEffect, useRef, memo } from 'react';
 import { CourseRow } from '@/types/course';
 import { parseCourseTime } from '@/utils/timeUtils';
 import { seatAvailabilityColor } from '@/utils/courseDisplay';
-import { FaCopy, FaDownload, FaCheck, FaTimes, FaClipboard, FaFileImport, FaFileExport, FaCloudUploadAlt, FaFileCode, FaStar, FaChalkboardTeacher, FaChair, FaMapMarkerAlt } from 'react-icons/fa';
+import { FaCopy, FaDownload, FaCheck, FaTimes, FaClipboard, FaFileImport, FaFileExport, FaCloudUploadAlt, FaFileCode, FaStar, FaChalkboardTeacher, FaChair, FaMapMarkerAlt, FaPlus } from 'react-icons/fa';
 import { toPng, toBlob } from 'html-to-image';
 import { CourseListMode, CourseListModeButton } from './courseListMode';
 
@@ -14,6 +14,9 @@ interface ScheduleViewProps {
     savedCourses: CourseRow[]; // "My Courses" added via the sidebar
     starredCourses: CourseRow[];
     toggleStar: (course: CourseRow) => void;
+    courseOptions: string[]; // every offered course code, for the add-course picker
+    addCourse: (code?: string) => void;
+    removeCourse: (courseCode: string) => void;
 }
 
 // Define the standard time slots requested
@@ -41,13 +44,16 @@ const TOTAL_MINS = END_OF_DAY - START_OF_DAY;
 // "Custom" blocks below.
 const CATEGORY_COLORS = ['bg-cat-1', 'bg-cat-2', 'bg-cat-3', 'bg-cat-4'];
 
-function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggleStar }: ScheduleViewProps) {
+function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggleStar, courseOptions, addCourse, removeCourse }: ScheduleViewProps) {
     const [selectedCourses, setSelectedCourses] = useState<CourseRow[]>([]);
     const [sidebarTab, setSidebarTab] = useState<'courses' | 'custom'>('courses');
     const [searchTerm, setSearchTerm] = useState('');
     const [courseListMode, setCourseListMode] = useState<CourseListMode>('starred');
     const [hoveredCourse, setHoveredCourse] = useState<CourseRow | null>(null);
     const [selectedMyCourse, setSelectedMyCourse] = useState<string | null>(null);
+    // Inline "add course" picker shown under the saved-course chips.
+    const [addOpen, setAddOpen] = useState(false);
+    const [addTerm, setAddTerm] = useState('');
     // Mobile-only: which single day is shown in the schedule grid. Desktop
     // (md and up) always shows all 7 days regardless of this value.
     const [selectedDay, setSelectedDay] = useState<string>(() => DAY_OF_WEEK_TO_LABEL[new Date().getDay()]);
@@ -857,6 +863,14 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
         [savedCourses]
     );
 
+    const addResults = useMemo(() => {
+        const term = addTerm.toLowerCase().trim();
+        if (!term) return [];
+        return courseOptions
+            .filter(code => !savedCourseCodes.has(code) && code.toLowerCase().includes(term))
+            .slice(0, 30);
+    }, [addTerm, courseOptions, savedCourseCodes]);
+
     const displayedCourses = useMemo(() => {
         const baseList = courseListMode === 'starred'
             ? courses
@@ -1008,13 +1022,18 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                             />
                         </div>
 
-                        {savedCourses.length > 0 && (
-                            <div className="mb-3 flex flex-wrap gap-1.5">
-                                {savedCourses.map(c => {
-                                    const isActive = courseListMode === 'mine' && selectedMyCourse === c.courseCode;
-                                    return (
+                        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                            {savedCourses.map(c => {
+                                const isActive = courseListMode === 'mine' && selectedMyCourse === c.courseCode;
+                                return (
+                                    <span
+                                        key={c.courseCode}
+                                        className={`flex items-center text-micro font-medium rounded-pill border transition-colors duration-150 ease-spring ${isActive
+                                            ? 'bg-accent/15 border-accent/40 text-accent'
+                                            : 'bg-rule-soft border-transparent text-ink-3 hover:bg-rule hover:text-ink'
+                                            }`}
+                                    >
                                         <button
-                                            key={c.courseCode}
                                             onClick={() => {
                                                 if (isActive) {
                                                     setSelectedMyCourse(null);
@@ -1023,16 +1042,66 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                                                     setCourseListMode('mine');
                                                 }
                                             }}
-                                            className={`flex items-center gap-1 text-micro font-medium px-2 py-1 rounded-pill border transition-colors duration-150 ease-spring ${isActive
-                                                ? 'bg-accent/15 border-accent/40 text-accent'
-                                                : 'bg-rule-soft border-transparent text-ink-3 hover:bg-rule hover:text-ink'
-                                                }`}
+                                            className="flex items-center gap-1 pl-2 pr-1 py-1 rounded-l-pill"
                                         >
                                             {isActive && <FaCheck size={8} />}
                                             {c.courseCode}
                                         </button>
-                                    );
-                                })}
+                                        <button
+                                            onClick={() => {
+                                                if (selectedMyCourse === c.courseCode) setSelectedMyCourse(null);
+                                                removeCourse(c.courseCode);
+                                            }}
+                                            title={`Remove ${c.courseCode}`}
+                                            aria-label={`Remove ${c.courseCode}`}
+                                            className="pl-0.5 pr-1.5 py-1 rounded-r-pill opacity-60 hover:opacity-100 hover:text-bad transition-opacity duration-150 ease-spring"
+                                        >
+                                            <FaTimes size={8} />
+                                        </button>
+                                    </span>
+                                );
+                            })}
+                            <button
+                                onClick={() => { setAddOpen(o => !o); setAddTerm(''); }}
+                                aria-expanded={addOpen}
+                                className={`flex items-center gap-1.5 text-mini font-bold px-3 py-1 rounded-pill border transition-colors duration-150 ease-spring ${addOpen
+                                    ? 'bg-accent/20 border-accent text-accent'
+                                    : 'bg-accent text-accent-ink border-accent shadow-glow hover:brightness-110'
+                                    } ${!addOpen && savedCourses.length === 0 ? 'animate-pulse' : ''}`}
+                            >
+                                {addOpen ? <FaTimes size={9} /> : <FaPlus size={9} />}
+                                {addOpen ? 'Done' : 'Add course'}
+                            </button>
+                        </div>
+
+                        {addOpen && (
+                            <div className="mb-3 rounded-control border border-accent/40 bg-raised p-2">
+                                <input
+                                    autoFocus
+                                    type="text"
+                                    placeholder="Type a course code, e.g. CSE115"
+                                    value={addTerm}
+                                    onChange={(e) => setAddTerm(e.target.value)}
+                                    onKeyDown={(e) => { if (e.key === 'Escape') setAddOpen(false); }}
+                                    className="w-full bg-rule-soft border border-rule rounded-control px-3 py-1.5 text-body text-ink focus:outline-none focus:border-accent placeholder-ink-3"
+                                />
+                                {addTerm.trim() && (
+                                    <div className="mt-2 max-h-40 overflow-y-auto custom-scrollbar flex flex-wrap gap-1.5">
+                                        {addResults.length === 0 && (
+                                            <span className="text-mini text-ink-3 px-1">No matching course</span>
+                                        )}
+                                        {addResults.map(code => (
+                                            <button
+                                                key={code}
+                                                onClick={() => addCourse(code)}
+                                                className="flex items-center gap-1 text-micro font-medium px-2 py-1 rounded-pill border border-accent/40 text-accent hover:bg-accent/15 transition-colors duration-150 ease-spring"
+                                            >
+                                                <FaPlus size={8} />
+                                                {code}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
                             </div>
                         )}
 
