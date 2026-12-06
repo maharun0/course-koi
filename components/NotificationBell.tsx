@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { FaBell, FaCalendarAlt, FaCheckCircle, FaRoute, FaArrowRight } from 'react-icons/fa';
+import { FaBell, FaCalendarAlt, FaCheckCircle, FaRoute, FaArrowRight, FaQuestionCircle } from 'react-icons/fa';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 
 // Notifications are curated by hand: add a new entry at the TOP of this list
@@ -41,7 +41,7 @@ const NOTIFICATIONS: Notification[] = [
   },
 ];
 
-export default function NotificationBell() {
+export default function NotificationBell({ onReplayWelcome }: { onReplayWelcome?: () => void }) {
   const [readIds, setReadIds] = useLocalStorage<string[]>('readNotifications', []);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -142,6 +142,14 @@ export default function NotificationBell() {
               );
             })}
           </ul>
+          {onReplayWelcome && (
+            <button
+              onClick={() => { setOpen(false); onReplayWelcome(); }}
+              className="w-full flex items-center gap-2 px-3 py-2.5 border-t border-rule text-mini font-semibold text-accent hover:bg-rule-soft transition-colors duration-150 cursor-pointer"
+            >
+              <FaQuestionCircle size={12} /> Show me how to use Course Koi
+            </button>
+          )}
         </div>
       )}
     </div>

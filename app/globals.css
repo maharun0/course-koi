@@ -347,3 +347,148 @@ textarea:focus-visible,
     display: none;
   }
 }
+
+/* ---------------------------------------------------------------------- */
+/* First-visit welcome dialog                                              */
+/* ---------------------------------------------------------------------- */
+
+@keyframes welcome-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes cell-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes bar-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes check-pop {
+  from { opacity: 0; transform: scale(0.4); }
+  to { opacity: 1; transform: scale(1); }
+}
+/* The chip travels from the section list into the grid cell and rests there.
+   Offsets are relative to the chip's resting spot inside the cell. */
+@keyframes mini-drag {
+  0%, 5% { opacity: 0; transform: translate(228px, -44px) scale(1.04); }
+  13% { opacity: 1; transform: translate(228px, -44px) scale(1.04); }
+  48% { opacity: 1; transform: translate(110px, -18px) scale(1.04); }
+  58%, 84% { opacity: 1; transform: translate(0, 0) scale(1); }
+  96%, 100% { opacity: 0; transform: translate(0, 0) scale(1); }
+}
+@keyframes mini-cell-glow {
+  0%, 40% { border-color: var(--color-rule); background-color: transparent; }
+  58%, 84% {
+    border-color: var(--color-accent);
+    background-color: color-mix(in oklab, var(--color-accent) 7%, transparent);
+  }
+  100% { border-color: var(--color-rule); background-color: transparent; }
+}
+
+.welcome-dialog {
+  padding: 0;
+  margin: auto;
+  width: 880px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  overflow: hidden;
+  background-color: var(--color-raised);
+  color: var(--color-ink);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-float);
+}
+.welcome-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  animation: welcome-in 220ms var(--ease-spring) both;
+}
+.welcome-dialog::backdrop {
+  background-color: rgb(10 10 20 / 0.5);
+}
+
+.animate-page-in {
+  animation: page-in 260ms var(--ease-spring) both;
+}
+.cell-enter {
+  animation: cell-enter 220ms var(--ease-spring) both;
+  animation-delay: calc(var(--i, 0) * 18ms);
+}
+.bar-fill {
+  transform-origin: left;
+  animation: bar-fill 780ms var(--ease-spring) both;
+  animation-delay: calc(240ms + var(--i, 0) * 60ms);
+}
+.check-pop {
+  animation: check-pop 220ms var(--ease-spring) both;
+}
+.mini-drag {
+  animation: mini-drag 3.4s infinite;
+}
+.mini-cell {
+  animation: mini-cell-glow 3.4s infinite;
+}
+
+.wbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 4px 14px;
+  min-height: 30px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 180ms var(--ease-spring), box-shadow 180ms var(--ease-spring),
+    background-color 150ms var(--ease-spring), opacity 150ms var(--ease-spring);
+}
+.wbtn:active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: 80ms;
+}
+.wbtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.wbtn-primary {
+  background-image: linear-gradient(135deg, var(--color-accent), var(--color-accent-2));
+  color: var(--color-accent-ink);
+}
+.wbtn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-glow);
+}
+.wbtn-secondary {
+  border: 1px solid var(--color-rule);
+  background-color: var(--color-surface);
+  color: var(--color-ink-2);
+}
+.wbtn-secondary:hover:not(:disabled) {
+  color: var(--color-ink);
+  background-color: var(--color-rule-soft);
+}
+
+/* The looping demo is static under reduced motion: the global safety net above
+   would otherwise run an infinite loop at 0.01ms and flicker. */
+@media (prefers-reduced-motion: reduce) {
+  .mini-drag,
+  .mini-cell {
+    animation: none !important;
+  }
+  .mini-drag {
+    opacity: 1;
+    transform: none;
+  }
+  .mini-cell {
+    border-color: var(--color-accent);
+    background-color: color-mix(in oklab, var(--color-accent) 7%, transparent);
+  }
+}

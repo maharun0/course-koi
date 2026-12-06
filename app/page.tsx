@@ -7,6 +7,7 @@ import FilterMenu from '@/components/course-filter/FilterMenu';
 import PriorityModal from '@/components/course-filter/PriorityModal';
 import Sidebar from '@/components/course-filter/Sidebar';
 import NotificationBell from '@/components/NotificationBell';
+import WelcomeFlow from '@/components/welcome/WelcomeDialog';
 import { CourseListMode } from '@/components/course-filter/courseListMode';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import ScheduleView from '@/components/course-filter/ScheduleView';
@@ -36,6 +37,7 @@ function CourseKoiApp() {
     courseOptions,
     addCourse,
     addCourses,
+    resolveCourseCode,
     inputCourse,
     setInputCourse,
     showDialog,
@@ -79,6 +81,10 @@ function CourseKoiApp() {
     setListMode(mode);
     setStoredListMode(mode);
   }, [setListMode, setStoredListMode]);
+
+  // Bumped by the bell menu to replay the first-visit walkthrough.
+  const [welcomeReplay, setWelcomeReplay] = useState(0);
+  const replayWelcome = useCallback(() => setWelcomeReplay((n) => n + 1), []);
 
   const [activeTab, setActiveTabState] = useState<'list' | 'schedule'>('schedule');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
@@ -133,6 +139,17 @@ function CourseKoiApp() {
 
   return (
     <div className="flex flex-col h-screen overflow-hidden text-ink font-sans selection:bg-accent/30">
+
+      {/* First child on purpose: its first-visit check must run before the other
+          components' localStorage hooks (effects run in tree order). */}
+      <WelcomeFlow
+        replayKey={welcomeReplay}
+        listMode={lastListMode}
+        onListModeChange={changeListMode}
+        dataReady={courseOptions.length > 0}
+        resolveCourseCode={resolveCourseCode}
+        addCourses={addCourses}
+      />
 
       {/* Absolute Background Effects */}
       <div className="fixed inset-0 z-[-1] pointer-events-none">
@@ -247,7 +264,7 @@ function CourseKoiApp() {
         {/* Right cluster — view switcher, then the external link */}
         <div className="ml-auto flex items-center gap-2 lg:gap-3 shrink-0">
 
-          <NotificationBell />
+          <NotificationBell onReplayWelcome={replayWelcome} />
 
           <a
             href="https://nsuplanner.maharun.dev/"
@@ -332,7 +349,7 @@ function CourseKoiApp() {
             </div>
 
             <div className="md:hidden flex items-center gap-2 shrink-0">
-            <NotificationBell />
+            <NotificationBell onReplayWelcome={replayWelcome} />
             {/* GitHub — mobile only here (top row, right corner); desktop version lives in the second row below */}
             <a
               href="https://github.com/maharun0/course-koi"

@@ -107,6 +107,7 @@ export default function useCourseData() {
     courseOptions,
     addCourse,
     addCourses,
+    resolveCourseCode,
     inputCourse,
     setInputCourse,
     showDialog,
