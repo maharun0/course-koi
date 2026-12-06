@@ -46,6 +46,7 @@ const isLabCode = (code: string) => /^[A-Za-z]{2,4}\d{3}L$/.test(code);
 
 // NSU day codes: S=Sun, M=Mon, T=Tue, W=Wed, R=Thu, F=Fri, A=Sat. Sections
 // almost always meet on one of these pairs, so free days read best grouped this way.
+const DAY_LETTER: Record<string, string> = { Sat: 'A', Sun: 'S', Mon: 'M', Tue: 'T', Wed: 'W', Thu: 'R', Fri: 'F' };
 const DAY_PAIRS: { code: string; days: [string, string] }[] = [
     { code: 'ST', days: ['Sun', 'Tue'] },
     { code: 'MW', days: ['Mon', 'Wed'] },
@@ -571,7 +572,7 @@ function ScheduleView({ courses, allCourses, allRows, savedCourses, starredCours
             classDays: days.size,
             freeDays: (() => {
                 // A pair is "free" only when both of its days are; leftovers
-                // (e.g. just Tue, or Fri) are listed by name.
+                // (e.g. just Tue, or Fri) are listed by their single letter (T, F).
                 const free = DAYS.filter(d => !days.has(d));
                 const groups: string[] = [];
                 const used = new Set<string>();
@@ -582,7 +583,7 @@ function ScheduleView({ courses, allCourses, allRows, savedCourses, starredCours
                         used.add(b);
                     }
                 });
-                free.filter(d => !used.has(d)).forEach(d => groups.push(d));
+                free.filter(d => !used.has(d)).forEach(d => groups.push(DAY_LETTER[d] ?? d));
                 return groups;
             })(),
         };
