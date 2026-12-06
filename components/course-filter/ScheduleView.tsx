@@ -4,9 +4,10 @@ import { useMemo, useState, useEffect, useRef, memo } from 'react';
 import { CourseRow } from '@/types/course';
 import { parseCourseTime } from '@/utils/timeUtils';
 import { seatAvailabilityColor } from '@/utils/courseDisplay';
-import { FaCopy, FaDownload, FaCheck, FaTimes, FaClipboard, FaFileImport, FaFileExport, FaCloudUploadAlt, FaFileCode, FaStar, FaChalkboardTeacher, FaChair, FaMapMarkerAlt, FaPlus } from 'react-icons/fa';
+import { FaCopy, FaDownload, FaCheck, FaTimes, FaClipboard, FaFileImport, FaFileExport, FaCloudUploadAlt, FaFileCode, FaStar, FaChalkboardTeacher, FaChair, FaMapMarkerAlt, FaPlus, FaSearch, FaArrowRight, FaChevronDown, FaRegCalendarPlus, FaLock, FaLockOpen } from 'react-icons/fa';
 import { toPng, toBlob } from 'html-to-image';
 import { CourseListMode, CourseListModeButton } from './courseListMode';
+import { useLocalStorage } from '@/hooks/useLocalStorage';
 
 interface ScheduleViewProps {
     courses: CourseRow[]; // This represents starred courses
@@ -69,6 +70,10 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
     const [isLoaded, setIsLoaded] = useState(false);
     const [showImportModal, setShowImportModal] = useState(false);
     const [exportExpanded, setExportExpanded] = useState(false);
+    const [copyExpanded, setCopyExpanded] = useState(false);
+    const toolbarRef = useRef<HTMLDivElement>(null);
+    // Days the student has ruled out: no class section on a locked day can be taken.
+    const [lockedDays, setLockedDays] = useLocalStorage<string[]>('courseKoi_lockedDays', []);
     const [importText, setImportText] = useState('');
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -367,6 +372,15 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
             return false;
         }
 
+        // Locked days only block class sections — custom events (work, etc.) are the student's own.
+        if (!isCustom) {
+            const blockedDay = newSchedule.slots.find(slot => lockedDays.includes(slot.day))?.day;
+            if (blockedDay) {
+                setNotification({ message: `${blockedDay} is locked. Unlock it to take this section.`, type: 'error' });
+                return false;
+            }
+        }
+
         let hasConflict = false;
         let conflictReason = "";
 
@@ -419,6 +433,92 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
         }
         return true;
     };
+
+    // Locked days this class section meets on (empty if none / not a class).
+    const lockedDaysHit = (course: CourseRow): string[] => {
+        if (lockedDays.length === 0 || course.section === 'Custom') return [];
+        const sched = parseCourseTime(course.time, course.id, course.courseCode, course.section || '');
+        if (!sched) return [];
+        return Array.from(new Set(sched.slots.map(slot => slot.day).filter(d => lockedDays.includes(d))));
+    };
+
+    const toggleDayLock = (day: string) => {
+        if (lockedDays.includes(day)) {
+            setLockedDays(prev => prev.filter(d => d !== day));
+            return;
+        }
+        // A day with a class already on it can't be locked.
+        const occupying = selectedCourses.find(c => {
+            if (c.section === 'Custom') return false;
+            const sched = parseCourseTime(c.time, c.id, c.courseCode, c.section || '');
+            return sched?.slots.some(slot => slot.day === day);
+        });
+        if (occupying) {
+            setNotification({ message: `Can't lock ${day}: ${occupying.courseCode} is already on this day. Remove it first.`, type: 'error' });
+            return;
+        }
+        setLockedDays(prev => [...prev, day]);
+    };
+
+    // Safety net for paths that replace the schedule wholesale (import, saved
+    // data): a day that has a class on it can never stay locked.
+    useEffect(() => {
+        if (!isLoaded || lockedDays.length === 0) return;
+        const occupied = new Set<string>();
+        selectedCourses.forEach(c => {
+            if (c.section === 'Custom') return;
+            parseCourseTime(c.time, c.id, c.courseCode, c.section || '')?.slots.forEach(slot => occupied.add(slot.day));
+        });
+        if (lockedDays.some(d => occupied.has(d))) {
+            setLockedDays(prev => prev.filter(d => !occupied.has(d)));
+        }
+    }, [selectedCourses, isLoaded, lockedDays, setLockedDays]);
+
+    // Close the toolbar menus on outside click / Escape
+    useEffect(() => {
+        if (!exportExpanded && !copyExpanded) return;
+        const close = () => { setExportExpanded(false); setCopyExpanded(false); };
+        const onDown = (e: MouseEvent) => {
+            if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) close();
+        };
+        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+        document.addEventListener('mousedown', onDown);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('mousedown', onDown);
+            document.removeEventListener('keydown', onKey);
+        };
+    }, [exportExpanded, copyExpanded]);
+
+    // At-a-glance facts about the schedule being built (classes only — custom
+    // events like "Work" don't count towards credits or class days).
+    const summary = useMemo(() => {
+        const classes = selectedCourses.filter(c => c.section !== 'Custom');
+        if (classes.length === 0) return null;
+        const days = new Set<string>();
+        let earliest = Infinity;
+        let latest = -Infinity;
+        classes.forEach(c => {
+            const sched = parseCourseTime(c.time, c.id, c.courseCode, c.section || '');
+            sched?.slots.forEach(slot => {
+                days.add(slot.day);
+                earliest = Math.min(earliest, slot.start);
+                latest = Math.max(latest, slot.end);
+            });
+        });
+        const fmt = (m: number) => {
+            const h = Math.floor(m / 60);
+            const mm = String(m % 60).padStart(2, '0');
+            return `${h % 12 || 12}:${mm} ${h >= 12 ? 'PM' : 'AM'}`;
+        };
+        return {
+            count: classes.length,
+            credits: classes.reduce((sum, c) => sum + (c.credit ?? 3), 0),
+            classDays: days.size,
+            freeDays: DAYS.filter(d => !days.has(d)),
+            range: Number.isFinite(earliest) ? `${fmt(earliest)} – ${fmt(latest)}` : null,
+        };
+    }, [selectedCourses]);
 
     // --- POSITIONING LOGIC ---
     // Constants moved to module scope
@@ -1075,26 +1175,38 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                         </div>
 
                         {addOpen && (
-                            <div className="mb-3 rounded-control border border-accent/40 bg-raised p-2">
-                                <input
-                                    autoFocus
-                                    type="text"
-                                    placeholder="Type a course code, e.g. CSE115"
-                                    value={addTerm}
-                                    onChange={(e) => setAddTerm(e.target.value)}
-                                    onKeyDown={(e) => { if (e.key === 'Escape') setAddOpen(false); }}
-                                    className="w-full bg-rule-soft border border-rule rounded-control px-3 py-1.5 text-body text-ink focus:outline-none focus:border-accent placeholder-ink-3"
-                                />
+                            <div className="mb-3">
+                                <div className="relative">
+                                    <FaSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 pointer-events-none" size={12} />
+                                    <input
+                                        autoFocus
+                                        type="text"
+                                        placeholder="Add a course, e.g. CSE115"
+                                        value={addTerm}
+                                        onChange={(e) => setAddTerm(e.target.value)}
+                                        onKeyDown={(e) => { if (e.key === 'Escape') setAddOpen(false); }}
+                                        className="w-full bg-raised border border-rule rounded-control pl-9 pr-8 py-2 text-body text-ink focus:outline-none focus-visible:outline-none! focus:border-accent placeholder-ink-3 transition-colors duration-150 ease-spring"
+                                    />
+                                    {addTerm && (
+                                        <button
+                                            onClick={() => setAddTerm('')}
+                                            aria-label="Clear"
+                                            className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-3 hover:text-ink transition-colors duration-150 ease-spring"
+                                        >
+                                            <FaTimes size={12} />
+                                        </button>
+                                    )}
+                                </div>
                                 {addTerm.trim() && (
-                                    <div className="mt-2 max-h-40 overflow-y-auto custom-scrollbar flex flex-wrap gap-1.5">
+                                    <div className="mt-2 max-h-32 overflow-y-auto custom-scrollbar flex flex-wrap gap-1.5">
                                         {addResults.length === 0 && (
-                                            <span className="text-mini text-ink-3 px-1">No matching course</span>
+                                            <span className="text-mini text-ink-3">No matching course</span>
                                         )}
                                         {addResults.map(code => (
                                             <button
                                                 key={code}
                                                 onClick={() => addCourse(code)}
-                                                className="flex items-center gap-1 text-micro font-medium px-2 py-1 rounded-pill border border-accent/40 text-accent hover:bg-accent/15 transition-colors duration-150 ease-spring"
+                                                className="flex items-center gap-1 text-micro font-medium px-2 py-1 rounded-pill bg-rule-soft border border-transparent text-ink-2 hover:bg-accent/15 hover:border-accent/40 hover:text-accent transition-colors duration-150 ease-spring"
                                             >
                                                 <FaPlus size={8} />
                                                 {code}
@@ -1110,16 +1222,19 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                             {displayedCourses.map(course => {
                                 const isSelected = selectedCourses.some(c => c.id === course.id);
                                 const isStarred = starredCourses.some(c => c.id === course.id);
+                                const hitLockedDays = isSelected ? [] : lockedDaysHit(course);
+                                const isBlocked = hitLockedDays.length > 0;
                                 return (
                                     <button
                                         key={course.id}
                                         onClick={() => handleCourseSelect(course)}
-                                        onMouseEnter={() => setHoveredCourse(course)}
+                                        title={isBlocked ? `You have locked ${hitLockedDays.join(' and ')}, so you can't pick this section. Unlock the day${hitLockedDays.length > 1 ? 's' : ''} to pick it.` : undefined}
+                                        onMouseEnter={() => !isBlocked && setHoveredCourse(course)}
                                         onMouseLeave={() => setHoveredCourse(prev => prev?.id === course.id ? null : prev)}
                                         className={`w-full text-left px-3 py-2 rounded-control border transition-colors duration-150 ease-spring group relative ${isSelected
                                             ? 'bg-accent/15 border-accent/40'
                                             : 'bg-rule-soft border-transparent hover:bg-rule'
-                                            }`}
+                                            } ${isBlocked ? 'opacity-40 cursor-not-allowed' : ''}`}
                                     >
                                         <div className="flex justify-between items-baseline gap-2">
                                             <span className={`font-semibold tracking-tight text-body truncate ${isSelected ? 'text-accent' : 'text-ink-2'}`}>
@@ -1297,30 +1412,26 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
             <div className="flex-1 glass rounded-panel p-3 overflow-hidden flex flex-col order-1">
                 <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 mb-4 shrink-0">
                     <h2 className="text-lead sm:text-head font-bold text-ink whitespace-nowrap">Weekly Schedule</h2>
-                    <div className="flex gap-2 overflow-x-auto pb-0.5 sm:pb-0">
-                        <button onClick={() => setShowImportModal(true)} className="shrink-0 flex items-center gap-2 px-3 py-2.5 sm:py-1.5 bg-rule-soft hover:bg-rule rounded-pill text-body transition-colors duration-150 ease-spring text-ink" title="Import Schedule">
-                            <FaFileImport /> <span className="hidden sm:inline">Import</span>
-                        </button>
-                        <div className="shrink-0 h-4 w-[1px] bg-rule my-auto mx-1"></div>
-                        <button onClick={copyRoutineText} className="shrink-0 flex items-center gap-2 px-3 py-2.5 sm:py-1.5 bg-rule-soft hover:bg-rule rounded-pill text-body transition-colors duration-150 ease-spring text-ink" title="Copy Text Only">
-                            <FaCopy /> <span className="hidden sm:inline">Text</span>
-                        </button>
-                        <button onClick={copyImageToClipboard} className="shrink-0 flex items-center gap-2 px-3 py-2.5 sm:py-1.5 bg-rule-soft hover:bg-rule rounded-pill text-body transition-colors duration-150 ease-spring text-ink" title="Copy Image">
-                            <FaClipboard /> <span className="hidden sm:inline">Image</span>
-                        </button>
-                        <button onClick={downloadImage} className="shrink-0 flex items-center gap-2 px-3 py-2.5 sm:py-1.5 bg-accent-gradient hover:shadow-hover rounded-pill text-body text-accent-ink shadow-rest transition-shadow duration-150 ease-spring" title="Download PNG">
-                            <FaDownload /> <span className="hidden sm:inline">PNG</span>
-                        </button>
+                    <div ref={toolbarRef} className="flex gap-2">
+                        {/* Import / Export — one menu for moving a schedule in or out */}
                         <div className="shrink-0 relative z-50">
                             <button
-                                onClick={() => setExportExpanded(!exportExpanded)}
+                                onClick={() => { setExportExpanded(!exportExpanded); setCopyExpanded(false); }}
+                                aria-expanded={exportExpanded}
                                 className={`flex items-center gap-2 px-3 py-2.5 sm:py-1.5 rounded-pill text-body transition-colors duration-150 ease-spring ${exportExpanded ? 'bg-accent text-accent-ink' : 'bg-rule-soft hover:bg-rule text-ink'}`}
-                                title="Export Schedule"
+                                title="Import or export your schedule"
                             >
-                                <FaFileExport /> <span className="hidden sm:inline">Export</span>
+                                <FaFileExport /> <span className="hidden sm:inline">Import / Export</span>
+                                <FaChevronDown size={9} className="hidden sm:block opacity-60" />
                             </button>
                             {exportExpanded && (
-                                <div className="absolute top-full right-0 mt-2 w-48 bg-surface border border-rule rounded-panel shadow-float p-1.5 flex flex-col gap-1 animate-fade-in origin-top-right overflow-hidden">
+                                <div className="absolute top-full left-0 sm:left-auto sm:right-0 mt-2 w-52 bg-surface border border-rule rounded-panel shadow-float p-1.5 flex flex-col gap-1 animate-fade-in origin-top-right overflow-hidden">
+                                    <button
+                                        onClick={() => { setShowImportModal(true); setExportExpanded(false); }}
+                                        className="w-full text-left px-3 py-2 hover:bg-rule-soft rounded-control text-body text-ink-2 hover:text-ink transition-colors duration-150 ease-spring flex items-center gap-3"
+                                    >
+                                        <FaFileImport className="text-accent" /> Import schedule
+                                    </button>
                                     <button
                                         onClick={copyExportData}
                                         className="w-full text-left px-3 py-2 hover:bg-rule-soft rounded-control text-body text-ink-2 hover:text-ink transition-colors duration-150 ease-spring flex items-center gap-3"
@@ -1336,8 +1447,54 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                                 </div>
                             )}
                         </div>
+
+                        {/* Copy — as text or as an image */}
+                        <div className="shrink-0 relative z-50">
+                            <button
+                                onClick={() => { setCopyExpanded(!copyExpanded); setExportExpanded(false); }}
+                                aria-expanded={copyExpanded}
+                                className={`flex items-center gap-2 px-3 py-2.5 sm:py-1.5 rounded-pill text-body transition-colors duration-150 ease-spring ${copyExpanded ? 'bg-accent text-accent-ink' : 'bg-rule-soft hover:bg-rule text-ink'}`}
+                                title="Copy your schedule"
+                            >
+                                <FaCopy /> <span className="hidden sm:inline">Copy</span>
+                                <FaChevronDown size={9} className="hidden sm:block opacity-60" />
+                            </button>
+                            {copyExpanded && (
+                                <div className="absolute top-full left-0 sm:left-auto sm:right-0 mt-2 w-48 bg-surface border border-rule rounded-panel shadow-float p-1.5 flex flex-col gap-1 animate-fade-in origin-top-right overflow-hidden">
+                                    <button
+                                        onClick={() => { copyRoutineText(); setCopyExpanded(false); }}
+                                        className="w-full text-left px-3 py-2 hover:bg-rule-soft rounded-control text-body text-ink-2 hover:text-ink transition-colors duration-150 ease-spring flex items-center gap-3"
+                                    >
+                                        <FaCopy className="text-accent" /> As text
+                                    </button>
+                                    <button
+                                        onClick={() => { copyImageToClipboard(); setCopyExpanded(false); }}
+                                        className="w-full text-left px-3 py-2 hover:bg-rule-soft rounded-control text-body text-ink-2 hover:text-ink transition-colors duration-150 ease-spring flex items-center gap-3"
+                                    >
+                                        <FaClipboard className="text-accent-2" /> As image
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+
+                        <button onClick={downloadImage} className="shrink-0 flex items-center gap-2 px-3 py-2.5 sm:py-1.5 bg-accent-gradient hover:shadow-hover rounded-pill text-body text-accent-ink shadow-rest transition-shadow duration-150 ease-spring" title="Download PNG">
+                            <FaDownload /> <span className="hidden sm:inline">PNG</span>
+                        </button>
                     </div>
                 </div>
+
+                {/* Summary strip */}
+                {summary && (
+                    <div className="mb-3 flex flex-wrap gap-1.5 shrink-0 text-mini text-ink-2">
+                        <span className="px-2.5 py-1 rounded-pill bg-rule-soft"><strong className="text-ink">{summary.count}</strong> {summary.count === 1 ? 'course' : 'courses'}</span>
+                        <span className="px-2.5 py-1 rounded-pill bg-rule-soft"><strong className="text-ink">{summary.credits}</strong> credits</span>
+                        <span className="px-2.5 py-1 rounded-pill bg-rule-soft"><strong className="text-ink">{summary.classDays}</strong> class {summary.classDays === 1 ? 'day' : 'days'}</span>
+                        {summary.range && <span className="px-2.5 py-1 rounded-pill bg-rule-soft">{summary.range}</span>}
+                        {summary.freeDays.length > 0 && (
+                            <span className="px-2.5 py-1 rounded-pill bg-rule-soft">Free: <strong className="text-ink">{summary.freeDays.join(', ')}</strong></span>
+                        )}
+                    </div>
+                )}
 
                 {/* Mobile-only day switcher — desktop always shows all 7 days */}
                 <div className="md:hidden flex gap-1.5 mb-3 overflow-x-auto pb-1 shrink-0">
@@ -1353,7 +1510,8 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                 </div>
 
                 {/* The Grid Container - Capture Target */}
-                <div ref={scheduleRef} className="p-2 bg-surface w-full h-full flex flex-col">
+                <div className="relative flex-1 min-h-0 flex flex-col">
+                <div ref={scheduleRef} className="p-2 bg-surface w-full flex-1 min-h-0 flex flex-col">
                     <div className="flex-1 grid grid-cols-[60px_1fr] md:grid-cols-[80px_repeat(7,minmax(0,1fr))] h-full relative">
 
                         {/* 1. Time Column */}
@@ -1368,7 +1526,7 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                                     return (
                                         <div
                                             key={i}
-                                            className="absolute w-full text-right pr-2 text-micro text-ink-3 font-mono -translate-y-1/2 flex items-center justify-end"
+                                            className={`absolute w-full text-right pr-2 text-micro text-ink-3 font-mono flex items-center justify-end ${i === 0 ? 'translate-y-1' : '-translate-y-1/2'}`}
                                             style={{ top }}
                                         >
                                             <span className="bg-surface/80 px-1 rounded-chip">{slot.label}</span>
@@ -1382,8 +1540,17 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                         {DAYS.map(day => (
                             <div key={day} className={`relative h-full border-r border-rule last:border-r-0 ${day === selectedDay ? 'block' : 'hidden md:block'}`}>
                                 {/* Header */}
-                                <div className="h-8 border-b border-rule flex items-center justify-center text-body font-bold text-ink absolute w-full top-0 z-10">
+                                <div className={`h-8 border-b border-rule flex items-center justify-center gap-1.5 text-body font-bold absolute w-full top-0 z-10 ${lockedDays.includes(day) ? 'text-ink-3' : 'text-ink'}`}>
                                     {day}
+                                    <button
+                                        onClick={() => toggleDayLock(day)}
+                                        aria-pressed={lockedDays.includes(day)}
+                                        aria-label={lockedDays.includes(day) ? `Unlock ${day}` : `Lock ${day}`}
+                                        title={lockedDays.includes(day) ? `${day} is locked, so no course on ${day} can be taken. Click to unlock it.` : `Lock ${day}: you won't be able to take any course that meets on ${day}.`}
+                                        className={`p-1 rounded-chip transition-colors duration-150 ease-spring cursor-pointer ${lockedDays.includes(day) ? 'text-bad' : 'text-ink-3 opacity-40 hover:opacity-100 hover:text-ink'}`}
+                                    >
+                                        {lockedDays.includes(day) ? <FaLock size={11} /> : <FaLockOpen size={11} />}
+                                    </button>
                                 </div>
 
                                 {/* Content Area */}
@@ -1392,6 +1559,10 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                                     onMouseMove={(e) => handleGridMouseMove(e, day)}
                                     onMouseLeave={handleGridMouseLeave}
                                 >
+                                    {lockedDays.includes(day) && (
+                                        <div className="absolute inset-0 bg-bad/5 pointer-events-none" />
+                                    )}
+
                                     {/* Background Grid Lines */}
                                     {TIME_SLOTS.map((slot, i) => {
                                         const { top } = getPosition(slot.start, 0);
@@ -1508,6 +1679,32 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                         Generated by course-koi.maharun.dev
                     </div>
                 </div>
+
+                {/* Empty state — outside the capture target so it never lands in exports */}
+                {selectedCourses.length === 0 && !previewCourse && (
+                    <div className="absolute inset-0 top-8 flex items-center justify-center pointer-events-none">
+                        <div className="flex flex-col items-center gap-2 text-center px-4">
+                            <span className="w-11 h-11 rounded-pill bg-accent/10 text-accent flex items-center justify-center">
+                                <FaRegCalendarPlus size={20} />
+                            </span>
+                            <p className="text-body font-semibold text-ink-2">Your schedule is empty</p>
+                            <p className="text-mini text-ink-3 max-w-[16rem]">Pick sections from the course list <span className="hidden md:inline">on the right </span>to build your week.</p>
+                        </div>
+                    </div>
+                )}
+                </div>
+
+                {/* Outside the capture target so it never lands in exported images */}
+                <a
+                    href="https://nsuplanner.maharun.dev/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="group shrink-0 mt-2 flex items-center justify-center gap-1.5 text-mini text-ink-3 hover:text-accent transition-colors duration-150 ease-spring"
+                >
+                    Done with this semester? Plan the rest of your NSU degree in
+                    <span className="font-semibold text-accent">NSU Planner</span>
+                    <FaArrowRight size={9} className="transition-transform duration-150 ease-spring group-hover:translate-x-0.5" />
+                </a>
             </div>
 
 

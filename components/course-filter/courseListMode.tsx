@@ -40,10 +40,12 @@ export const COURSE_LIST_MODES: {
   mode: CourseListMode;
   icon: React.ComponentType<{ size?: number }>;
   label: string;
+  /** Visible text beside the icon where there is room (the `panel` variant). */
+  shortLabel: string;
 }[] = [
-  { mode: 'starred', icon: FaStar, label: 'Showing starred sections' },
-  { mode: 'all', icon: AllCoursesIcon, label: 'Showing all sections' },
-  { mode: 'mine', icon: FaBook, label: 'Showing my courses' },
+  { mode: 'starred', icon: FaStar, label: 'Showing starred sections', shortLabel: 'Starred' },
+  { mode: 'all', icon: AllCoursesIcon, label: 'Showing all sections', shortLabel: 'All' },
+  { mode: 'mine', icon: FaBook, label: 'Showing my courses', shortLabel: 'My courses' },
 ];
 
 export function nextCourseListMode(mode: CourseListMode): CourseListMode {
@@ -65,7 +67,7 @@ interface CourseListModeButtonProps {
  *  are the same Tailwind property in the same layer, so letting a caller append
  *  one to the other would leave the winner down to stylesheet order. */
 const CHASSIS = {
-  panel: 'shrink-0 w-9 h-9 bg-rule-soft',
+  panel: 'shrink-0 h-9 px-3 gap-2 bg-rule-soft text-mini font-semibold whitespace-nowrap',
   // Same padding as the Filter button it sits beside, and the icon is boxed to
   // text-body's 20px line height, so the two resolve to the same height without
   // either one hardcoding it.
@@ -93,6 +95,7 @@ export function CourseListModeButton({ mode, onChange, variant = 'panel' }: Cour
       <span className="h-5 flex items-center">
         <Icon size={14} />
       </span>
+      {variant === 'panel' && <span>{current.shortLabel}</span>}
     </button>
   );
 }

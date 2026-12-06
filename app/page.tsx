@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useEffect, useCallback, Suspense } from 'react';
+import { useState, useLayoutEffect, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import CourseTable from '@/components/course-filter/CourseTable';
 import FilterMenu from '@/components/course-filter/FilterMenu';
 import PriorityModal from '@/components/course-filter/PriorityModal';
 import Sidebar from '@/components/course-filter/Sidebar';
+import NotificationBell from '@/components/NotificationBell';
 import ScheduleView from '@/components/course-filter/ScheduleView';
 import useCourseData from '@/hooks/useCourseData';
 import useFiltering from '@/hooks/useFiltering';
@@ -14,7 +15,7 @@ import { CourseRow } from '@/types/course';
 import { shortUpdatedLabel } from '@/utils/courseDisplay';
 import Shuffle from '@/components/Shuffle';
 import Image from 'next/image';
-import { FaGithub, FaList, FaCalendarAlt, FaBars } from 'react-icons/fa';
+import { FaGithub, FaList, FaCalendarAlt, FaBars, FaRoute } from 'react-icons/fa';
 import { TbLayoutSidebarLeftExpand, TbLayoutSidebarLeftCollapse } from 'react-icons/tb';
 
 function CourseKoiApp() {
@@ -66,23 +67,26 @@ function CourseKoiApp() {
   const [activeTab, setActiveTabState] = useState<'list' | 'schedule'>('schedule');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
 
-  // Sync state with URL param
-  useEffect(() => {
+  // Sync state with URL param. With no explicit ?tab, the default depends on
+  // the device: the schedule needs room for the grid beside its course panel,
+  // so tablets and desktops (md and up) open on Schedule, phones on List.
+  useLayoutEffect(() => {
     const tabParam = searchParams.get('tab');
-    // Schedule is the default; the list view is reached via ?tab=list.
-    setActiveTabState(tabParam === 'list' ? 'list' : 'schedule');
+    if (tabParam === 'list' || tabParam === 'schedule') {
+      setActiveTabState(tabParam);
+    } else {
+      const wideEnough = window.matchMedia('(min-width: 768px)').matches;
+      setActiveTabState(wideEnough ? 'schedule' : 'list');
+    }
   }, [searchParams]);
 
   const setActiveTab = (tab: 'list' | 'schedule') => {
     setActiveTabState(tab);
 
-    // Update URL
+    // Always explicit in the URL: dropping the param for one tab would let the
+    // device default pull a phone user back to List right after they chose Schedule.
     const params = new URLSearchParams(searchParams.toString());
-    if (tab === 'list') {
-      params.set('tab', 'list');
-    } else {
-      params.delete('tab');
-    }
+    params.set('tab', tab);
     router.push(`/?${params.toString()}`);
   };
 
@@ -227,6 +231,20 @@ function CourseKoiApp() {
         {/* Right cluster — view switcher, then the external link */}
         <div className="ml-auto flex items-center gap-2 lg:gap-3 shrink-0">
 
+          <NotificationBell />
+
+          <a
+            href="https://nsuplanner.maharun.dev/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="h-9 flex items-center gap-2 px-3 rounded-control border border-accent/40 bg-accent/10 text-body font-medium text-accent hover:bg-accent/20 transition-colors duration-150 ease-spring shrink-0"
+            title="NSU Planner — drag and drop courses to plan all your semesters"
+          >
+            <FaRoute className="shrink-0" size={13} />
+            <span className="hidden xl:inline">Plan all semesters</span>
+            <span className="xl:hidden">Planner</span>
+          </a>
+
           {/* View switcher — same height, radius and border language as the
               GitHub button beside it, so the right cluster reads as one set. */}
           <div className="h-9 p-1 border border-rule rounded-control flex items-center relative w-[200px] shrink-0">
@@ -296,6 +314,8 @@ function CourseKoiApp() {
               </div>
             </div>
 
+            <div className="md:hidden flex items-center gap-2 shrink-0">
+            <NotificationBell />
             {/* GitHub — mobile only here (top row, right corner); desktop version lives in the second row below */}
             <a
               href="https://github.com/maharun0/course-koi"
@@ -306,6 +326,7 @@ function CourseKoiApp() {
             >
               <FaGithub className="text-lg" />
             </a>
+            </div>
           </div>
 
           <div className="flex items-center gap-4">
