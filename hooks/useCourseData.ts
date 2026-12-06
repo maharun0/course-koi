@@ -59,6 +59,42 @@ export default function useCourseData() {
     }
   };
 
+  // Match a loosely typed code to an offered course. Case doesn't matter, and
+  // combined codes like "CSE499B/EEE499B/ETE499B" can be matched by any one part
+  // ("cse499b"), since that is how people write them.
+  const resolveCourseCode = (token: string): string | null => {
+    const t = token.trim().toUpperCase();
+    if (!t) return null;
+    const exact = courseOptions.find((c) => c.toUpperCase() === t);
+    if (exact) return exact;
+    return courseOptions.find((c) => c.toUpperCase().split('/').includes(t)) ?? null;
+  };
+
+  // Add many courses at once from messy input. One functional update, so the
+  // courses don't overwrite each other the way repeated addCourse() calls would.
+  const addCourses = (tokens: string[]) => {
+    const added: string[] = [];
+    const existing: string[] = [];
+    const missing: string[] = [];
+    const toAdd: CourseRow[] = [];
+    const seen = new Set<string>();
+
+    for (const token of tokens) {
+      const code = resolveCourseCode(token);
+      if (!code) { missing.push(token); continue; }
+      if (seen.has(code)) continue;
+      seen.add(code);
+      if (savedCourses.some((s) => s.courseCode === code)) { existing.push(code); continue; }
+      const row = rows.find((r) => r.courseCode === code);
+      if (row) { toAdd.push(row); added.push(code); } else { missing.push(token); }
+    }
+
+    if (toAdd.length > 0) {
+      setSavedCourses((prev) => [...prev, ...toAdd.filter((r) => !prev.some((p) => p.courseCode === r.courseCode))]);
+    }
+    return { added, existing, missing };
+  };
+
   return {
     rows,
     lastUpdated,
@@ -70,6 +106,7 @@ export default function useCourseData() {
     setCoursePriorities,
     courseOptions,
     addCourse,
+    addCourses,
     inputCourse,
     setInputCourse,
     showDialog,

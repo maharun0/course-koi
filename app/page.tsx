@@ -1,12 +1,14 @@
 'use client';
 
-import { useState, useLayoutEffect, useCallback, Suspense } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import CourseTable from '@/components/course-filter/CourseTable';
 import FilterMenu from '@/components/course-filter/FilterMenu';
 import PriorityModal from '@/components/course-filter/PriorityModal';
 import Sidebar from '@/components/course-filter/Sidebar';
 import NotificationBell from '@/components/NotificationBell';
+import { CourseListMode } from '@/components/course-filter/courseListMode';
+import { useLocalStorage } from '@/hooks/useLocalStorage';
 import ScheduleView from '@/components/course-filter/ScheduleView';
 import useCourseData from '@/hooks/useCourseData';
 import useFiltering from '@/hooks/useFiltering';
@@ -33,6 +35,7 @@ function CourseKoiApp() {
     setCoursePriorities,
     courseOptions,
     addCourse,
+    addCourses,
     inputCourse,
     setInputCourse,
     showDialog,
@@ -63,6 +66,19 @@ function CourseKoiApp() {
   } = useFiltering(rows, starredCourses, coursePriorities, savedCourses);
 
   const { sorts, toggleSort, sortedData, starredSortedData } = useSorting(filteredData, starredFilteredData);
+
+  // The course-list mode (All / My courses / Starred) is remembered: it opens on
+  // All the first time, then on whatever was picked last, in either tab.
+  const [storedListMode, setStoredListMode] = useLocalStorage<CourseListMode>('lastCourseListMode', 'all');
+  const lastListMode: CourseListMode =
+    storedListMode === 'starred' || storedListMode === 'mine' ? storedListMode : 'all';
+  useEffect(() => {
+    setListMode(lastListMode);
+  }, [lastListMode, setListMode]);
+  const changeListMode = useCallback((mode: CourseListMode) => {
+    setListMode(mode);
+    setStoredListMode(mode);
+  }, [setListMode, setStoredListMode]);
 
   const [activeTab, setActiveTabState] = useState<'list' | 'schedule'>('schedule');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
@@ -245,6 +261,7 @@ function CourseKoiApp() {
             <span className="xl:hidden">Planner</span>
           </a>
 
+
           {/* View switcher — same height, radius and border language as the
               GitHub button beside it, so the right cluster reads as one set. */}
           <div className="h-9 p-1 border border-rule rounded-control flex items-center relative w-[200px] shrink-0">
@@ -378,7 +395,7 @@ function CourseKoiApp() {
                 showFilterMenu={showFilterMenu}
                 setShowFilterMenu={setShowFilterMenu}
                 listMode={listMode}
-                setListMode={setListMode}
+                setListMode={changeListMode}
                 selectedAllCourses={selectedAllCourses}
                 setSelectedAllCourses={setSelectedAllCourses}
                 selectedStarredCourses={selectedStarredCourses}
@@ -411,7 +428,7 @@ function CourseKoiApp() {
           >
             <div className="w-full h-full">
               <p className="text-ink-2 mb-4 px-2 hidden">Select from your <strong>Starred</strong> courses to build your weekly schedule.</p>
-              <ScheduleView courses={starredCourses} allCourses={sortedData} savedCourses={savedCourses} starredCourses={starredCourses} toggleStar={toggleStar} courseOptions={courseOptions} addCourse={addCourse} removeCourse={removeSavedCourse} />
+              <ScheduleView courses={starredCourses} allCourses={sortedData} allRows={rows} savedCourses={savedCourses} starredCourses={starredCourses} toggleStar={toggleStar} listMode={lastListMode} onListModeChange={changeListMode} courseOptions={courseOptions} addCourse={addCourse} addCourses={addCourses} removeCourse={removeSavedCourse} />
             </div>
           </div>
         </div>

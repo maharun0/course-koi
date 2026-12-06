@@ -4,7 +4,8 @@ import { useMemo, useState, useEffect, useRef, memo } from 'react';
 import { CourseRow } from '@/types/course';
 import { parseCourseTime } from '@/utils/timeUtils';
 import { seatAvailabilityColor } from '@/utils/courseDisplay';
-import { FaCopy, FaDownload, FaCheck, FaTimes, FaClipboard, FaFileImport, FaFileExport, FaCloudUploadAlt, FaFileCode, FaStar, FaChalkboardTeacher, FaChair, FaMapMarkerAlt, FaPlus, FaSearch, FaArrowRight, FaChevronDown, FaRegCalendarPlus, FaLock, FaLockOpen } from 'react-icons/fa';
+import { FaCopy, FaDownload, FaCheck, FaTimes, FaClipboard, FaFileImport, FaFileExport, FaCloudUploadAlt, FaFileCode, FaStar, FaChalkboardTeacher, FaChair, FaMapMarkerAlt, FaPlus, FaSearch, FaArrowRight, FaChevronDown, FaRegCalendarPlus, FaLock, FaLockOpen, FaMinus } from 'react-icons/fa';
+import { createPortal } from 'react-dom';
 import { toPng, toBlob } from 'html-to-image';
 import { CourseListMode, CourseListModeButton } from './courseListMode';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
@@ -12,11 +13,15 @@ import { useLocalStorage } from '@/hooks/useLocalStorage';
 interface ScheduleViewProps {
     courses: CourseRow[]; // This represents starred courses
     allCourses: CourseRow[]; // New prop for all courses
+    allRows: CourseRow[]; // every offered section, unfiltered (for the section swapper)
     savedCourses: CourseRow[]; // "My Courses" added via the sidebar
     starredCourses: CourseRow[];
     toggleStar: (course: CourseRow) => void;
+    listMode: CourseListMode; // shared, remembered course-list mode (All by default)
+    onListModeChange: (mode: CourseListMode) => void;
     courseOptions: string[]; // every offered course code, for the add-course picker
     addCourse: (code?: string) => void;
+    addCourses: (tokens: string[]) => { added: string[]; existing: string[]; missing: string[] };
     removeCourse: (courseCode: string) => void;
 }
 
@@ -36,6 +41,17 @@ const DAYS = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 // the mobile single-day view to today.
 const DAY_OF_WEEK_TO_LABEL = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+// Lab sections are the theory code plus a trailing L (CSE115 -> CSE115L).
+const isLabCode = (code: string) => /^[A-Za-z]{2,4}\d{3}L$/.test(code);
+
+// NSU day codes: S=Sun, M=Mon, T=Tue, W=Wed, R=Thu, F=Fri, A=Sat. Sections
+// almost always meet on one of these pairs, so free days read best grouped this way.
+const DAY_PAIRS: { code: string; days: [string, string] }[] = [
+    { code: 'ST', days: ['Sun', 'Tue'] },
+    { code: 'MW', days: ['Mon', 'Wed'] },
+    { code: 'RA', days: ['Thu', 'Sat'] },
+];
+
 const START_OF_DAY = 8 * 60; // 08:00 AM
 const END_OF_DAY = 19 * 60 + 30; // 07:30 PM (End of last slot)
 const TOTAL_MINS = END_OF_DAY - START_OF_DAY;
@@ -45,16 +61,26 @@ const TOTAL_MINS = END_OF_DAY - START_OF_DAY;
 // "Custom" blocks below.
 const CATEGORY_COLORS = ['bg-cat-1', 'bg-cat-2', 'bg-cat-3', 'bg-cat-4'];
 
-function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggleStar, courseOptions, addCourse, removeCourse }: ScheduleViewProps) {
+function ScheduleView({ courses, allCourses, allRows, savedCourses, starredCourses, toggleStar, listMode, onListModeChange, courseOptions, addCourse, addCourses, removeCourse }: ScheduleViewProps) {
     const [selectedCourses, setSelectedCourses] = useState<CourseRow[]>([]);
     const [sidebarTab, setSidebarTab] = useState<'courses' | 'custom'>('courses');
     const [searchTerm, setSearchTerm] = useState('');
-    const [courseListMode, setCourseListMode] = useState<CourseListMode>('starred');
+    const [courseListMode, setCourseListMode] = useState<CourseListMode>(listMode);
+    // Follow the shared mode: it is restored from the last visit on load, and
+    // also changes when the List tab's own button is used.
+    useEffect(() => {
+        setCourseListMode(listMode);
+        if (listMode !== 'mine') setSelectedMyCourses([]);
+    }, [listMode]);
     const [hoveredCourse, setHoveredCourse] = useState<CourseRow | null>(null);
-    const [selectedMyCourse, setSelectedMyCourse] = useState<string | null>(null);
+    // Ticked chips: when any are ticked, "My courses" lists only those.
+    const [selectedMyCourses, setSelectedMyCourses] = useState<string[]>([]);
     // Inline "add course" picker shown under the saved-course chips.
     const [addOpen, setAddOpen] = useState(false);
     const [addTerm, setAddTerm] = useState('');
+    // Section swapper: opened by clicking a class block in the grid.
+    const [swapMenu, setSwapMenu] = useState<{ course: CourseRow; rect: { top: number; bottom: number; left: number } } | null>(null);
+    const [addNote, setAddNote] = useState<{ text: string; ok: boolean } | null>(null);
     // Mobile-only: which single day is shown in the schedule grid. Desktop
     // (md and up) always shows all 7 days regardless of this value.
     const [selectedDay, setSelectedDay] = useState<string>(() => DAY_OF_WEEK_TO_LABEL[new Date().getDay()]);
@@ -73,6 +99,9 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
     const [copyExpanded, setCopyExpanded] = useState(false);
     const toolbarRef = useRef<HTMLDivElement>(null);
     // Days the student has ruled out: no class section on a locked day can be taken.
+    // Courses hidden from the section list (the red "−" on a course chip). Only
+    // affects what is listed: sections already on the schedule stay put.
+    const [excludedCourses, setExcludedCourses] = useLocalStorage<string[]>('courseKoi_excludedCourses', []);
     const [lockedDays, setLockedDays] = useLocalStorage<string[]>('courseKoi_lockedDays', []);
     const [importText, setImportText] = useState('');
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -474,6 +503,42 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
         }
     }, [selectedCourses, isLoaded, lockedDays, setLockedDays]);
 
+    // Why a section can't replace the current one (null = it can). Mirrors the
+    // checks in handleCourseSelect, without side effects, so the swapper can grey
+    // options out up front.
+    const swapBlockReason = (candidate: CourseRow): string | null => {
+        const sched = parseCourseTime(candidate.time, candidate.id, candidate.courseCode, candidate.section || '');
+        if (!sched) return 'Invalid time';
+        const locked = sched.slots.find(slot => lockedDays.includes(slot.day))?.day;
+        if (locked) return `${locked} is locked`;
+        for (const existing of selectedCourses) {
+            if (existing.courseCode === candidate.courseCode) continue;
+            const other = parseCourseTime(existing.time, existing.id, existing.courseCode, existing.section || '');
+            if (!other) continue;
+            const clash = sched.slots.some(a => other.slots.some(b => a.day === b.day && Math.max(a.start, b.start) < Math.min(a.end, b.end)));
+            if (clash) return `Clashes with ${existing.courseCode}`;
+        }
+        return null;
+    };
+
+    // Close the swapper on outside click / Escape / resize / scroll
+    useEffect(() => {
+        if (!swapMenu) return;
+        const close = () => { setSwapMenu(null); setHoveredCourse(null); };
+        const onDown = (e: MouseEvent) => {
+            if (!(e.target as HTMLElement).closest('[data-swap-menu]')) close();
+        };
+        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+        document.addEventListener('mousedown', onDown);
+        document.addEventListener('keydown', onKey);
+        window.addEventListener('resize', close);
+        return () => {
+            document.removeEventListener('mousedown', onDown);
+            document.removeEventListener('keydown', onKey);
+            window.removeEventListener('resize', close);
+        };
+    }, [swapMenu]);
+
     // Close the toolbar menus on outside click / Escape
     useEffect(() => {
         if (!exportExpanded && !copyExpanded) return;
@@ -496,27 +561,30 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
         const classes = selectedCourses.filter(c => c.section !== 'Custom');
         if (classes.length === 0) return null;
         const days = new Set<string>();
-        let earliest = Infinity;
-        let latest = -Infinity;
         classes.forEach(c => {
             const sched = parseCourseTime(c.time, c.id, c.courseCode, c.section || '');
-            sched?.slots.forEach(slot => {
-                days.add(slot.day);
-                earliest = Math.min(earliest, slot.start);
-                latest = Math.max(latest, slot.end);
-            });
+            sched?.slots.forEach(slot => days.add(slot.day));
         });
-        const fmt = (m: number) => {
-            const h = Math.floor(m / 60);
-            const mm = String(m % 60).padStart(2, '0');
-            return `${h % 12 || 12}:${mm} ${h >= 12 ? 'PM' : 'AM'}`;
-        };
         return {
             count: classes.length,
             credits: classes.reduce((sum, c) => sum + (c.credit ?? 3), 0),
             classDays: days.size,
-            freeDays: DAYS.filter(d => !days.has(d)),
-            range: Number.isFinite(earliest) ? `${fmt(earliest)} – ${fmt(latest)}` : null,
+            freeDays: (() => {
+                // A pair is "free" only when both of its days are; leftovers
+                // (e.g. just Tue, or Fri) are listed by name.
+                const free = DAYS.filter(d => !days.has(d));
+                const groups: string[] = [];
+                const used = new Set<string>();
+                DAY_PAIRS.forEach(({ code, days: [a, b] }) => {
+                    if (free.includes(a) && free.includes(b)) {
+                        groups.push(code);
+                        used.add(a);
+                        used.add(b);
+                    }
+                });
+                free.filter(d => !used.has(d)).forEach(d => groups.push(d));
+                return groups;
+            })(),
         };
     }, [selectedCourses]);
 
@@ -597,6 +665,12 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                 } else if (course.section === 'Custom') {
                     color = 'bg-cat-6';
                 }
+            }
+
+            // A lab shares its theory course's colour so the pair reads as one unit
+            if (!isPreview && isLabCode(course.courseCode)) {
+                const theory = selectedCourses.find(c => c.courseCode === course.courseCode.slice(0, -1));
+                if (theory?.color) color = theory.color;
             }
 
             // Preview override
@@ -963,20 +1037,44 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
         [savedCourses]
     );
 
+    // Messy bulk entry: "eee111, eee111L cse499b  his102" in any case, separated
+    // by commas and/or spaces. Complete tokens are added straight away; whatever
+    // can't be matched stays in the field so it can be fixed. The token still
+    // being typed (no trailing separator) is left alone unless `includeLast`.
+    const processAddText = (text: string, includeLast: boolean) => {
+        const tokens = text.split(/[\s,;]+/).filter(Boolean);
+        const endsWithSeparator = /[\s,;]$/.test(text);
+        const pending = !includeLast && !endsWithSeparator ? tokens.pop() : undefined;
+        if (tokens.length === 0) {
+            setAddTerm(text);
+            return;
+        }
+        const { added, existing, missing } = addCourses(tokens);
+        const parts: string[] = [];
+        if (added.length) parts.push(`Added ${added.join(', ')}`);
+        if (existing.length) parts.push(`Already added: ${existing.join(', ')}`);
+        if (missing.length) parts.push(`Couldn't find: ${missing.join(', ')}`);
+        setAddNote({ text: parts.join('. '), ok: missing.length === 0 });
+        setAddTerm([...missing, ...(pending ? [pending] : [])].join(' '));
+    };
+
     const addResults = useMemo(() => {
-        const term = addTerm.toLowerCase().trim();
-        if (!term) return [];
+        const term = (addTerm.split(/[\s,;]+/).filter(Boolean).pop() ?? '').toLowerCase();
+        if (!term || /[\s,;]$/.test(addTerm)) return [];
         return courseOptions
             .filter(code => !savedCourseCodes.has(code) && code.toLowerCase().includes(term))
             .slice(0, 30);
     }, [addTerm, courseOptions, savedCourseCodes]);
 
     const displayedCourses = useMemo(() => {
-        const baseList = courseListMode === 'starred'
+        const unfiltered = courseListMode === 'starred'
             ? courses
             : courseListMode === 'mine'
-                ? allCourses.filter(c => savedCourseCodes.has(c.courseCode) && (!selectedMyCourse || c.courseCode === selectedMyCourse))
+                ? allCourses.filter(c => savedCourseCodes.has(c.courseCode) && (selectedMyCourses.length === 0 || selectedMyCourses.includes(c.courseCode)))
                 : allCourses;
+        const baseList = excludedCourses.length > 0
+            ? unfiltered.filter(c => !excludedCourses.includes(c.courseCode))
+            : unfiltered;
 
         const searchLower = searchTerm.toLowerCase().trim();
         if (!searchLower) {
@@ -987,7 +1085,7 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
             course.courseCode.toLowerCase().includes(searchLower) ||
             (course.section && course.section.toString().includes(searchLower))
         ).slice(0, 50);
-    }, [allCourses, courses, savedCourseCodes, courseListMode, selectedMyCourse, searchTerm]);
+    }, [allCourses, courses, savedCourseCodes, courseListMode, selectedMyCourses, searchTerm, excludedCourses]);
 
     return (
         <div className="flex flex-col lg:flex-row gap-4 w-full h-full">
@@ -1117,39 +1215,61 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                                 mode={courseListMode}
                                 onChange={(nextMode) => {
                                     setCourseListMode(nextMode);
-                                    if (nextMode !== 'mine') setSelectedMyCourse(null);
+                                    onListModeChange(nextMode);
+                                    if (nextMode !== 'mine') setSelectedMyCourses([]);
                                 }}
                             />
                         </div>
 
                         <div className="mb-3 flex flex-wrap items-center gap-1.5">
                             {savedCourses.map(c => {
-                                const isActive = courseListMode === 'mine' && selectedMyCourse === c.courseCode;
+                                // Three states per chip, cycled by clicking it:
+                                //   normal  -> listed with everything else
+                                //   tick    -> list only ticked courses
+                                //   minus   -> never listed
+                                const isExcluded = excludedCourses.includes(c.courseCode);
+                                const isTicked = !isExcluded && courseListMode === 'mine' && selectedMyCourses.includes(c.courseCode);
+                                const next = isExcluded ? 'normal' : isTicked ? 'minus' : 'tick';
+                                const cycle = () => {
+                                    if (next === 'tick') {
+                                        setSelectedMyCourses(prev => [...prev, c.courseCode]);
+                                        setCourseListMode('mine');
+                                        onListModeChange('mine');
+                                    } else if (next === 'minus') {
+                                        setSelectedMyCourses(prev => prev.filter(code => code !== c.courseCode));
+                                        setExcludedCourses(prev => [...prev, c.courseCode]);
+                                    } else {
+                                        setExcludedCourses(prev => prev.filter(code => code !== c.courseCode));
+                                    }
+                                };
                                 return (
                                     <span
                                         key={c.courseCode}
-                                        className={`flex items-center text-micro font-medium rounded-pill border transition-colors duration-150 ease-spring ${isActive
-                                            ? 'bg-accent/15 border-accent/40 text-accent'
-                                            : 'bg-rule-soft border-transparent text-ink-3 hover:bg-rule hover:text-ink'
+                                        className={`flex items-center text-micro font-medium rounded-pill border transition-colors duration-150 ease-spring ${isExcluded
+                                            ? 'bg-bad/10 border-bad/40 text-bad'
+                                            : isTicked
+                                                ? 'bg-accent/15 border-accent/40 text-accent'
+                                                : 'bg-rule-soft border-transparent text-ink-3 hover:bg-rule hover:text-ink'
                                             }`}
                                     >
                                         <button
-                                            onClick={() => {
-                                                if (isActive) {
-                                                    setSelectedMyCourse(null);
-                                                } else {
-                                                    setSelectedMyCourse(c.courseCode);
-                                                    setCourseListMode('mine');
-                                                }
-                                            }}
-                                            className="flex items-center gap-1 pl-2 pr-1 py-1 rounded-l-pill"
+                                            onClick={cycle}
+                                            title={isExcluded
+                                                ? `${c.courseCode} is left out of the list. Click to include it again`
+                                                : isTicked
+                                                    ? `Showing only ticked courses. Click to leave ${c.courseCode} out of the list`
+                                                    : `${c.courseCode} is included. Click to show only this (✓), click again to leave it out (−)`}
+                                            aria-label={`${c.courseCode}: ${isExcluded ? 'left out' : isTicked ? 'ticked' : 'included'}`}
+                                            className="flex items-center gap-1 pl-2 pr-1 py-1 rounded-l-pill cursor-pointer"
                                         >
-                                            {isActive && <FaCheck size={8} />}
-                                            {c.courseCode}
+                                            {isTicked && <FaCheck size={8} />}
+                                            {isExcluded && <FaMinus size={8} />}
+                                            <span className={isExcluded ? 'line-through' : ''}>{c.courseCode}</span>
                                         </button>
                                         <button
                                             onClick={() => {
-                                                if (selectedMyCourse === c.courseCode) setSelectedMyCourse(null);
+                                                setSelectedMyCourses(prev => prev.filter(code => code !== c.courseCode));
+                                                setExcludedCourses(prev => prev.filter(code => code !== c.courseCode));
                                                 removeCourse(c.courseCode);
                                             }}
                                             title={`Remove ${c.courseCode}`}
@@ -1162,7 +1282,7 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                                 );
                             })}
                             <button
-                                onClick={() => { setAddOpen(o => !o); setAddTerm(''); }}
+                                onClick={() => { setAddOpen(o => !o); setAddTerm(''); setAddNote(null); }}
                                 aria-expanded={addOpen}
                                 className={`flex items-center gap-1.5 text-mini font-bold px-3 py-1 rounded-pill border transition-colors duration-150 ease-spring ${addOpen
                                     ? 'bg-accent/20 border-accent text-accent'
@@ -1181,10 +1301,25 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                                     <input
                                         autoFocus
                                         type="text"
-                                        placeholder="Add a course, e.g. CSE115"
+                                        placeholder="Add courses, e.g. CSE115, eee111 his102"
                                         value={addTerm}
-                                        onChange={(e) => setAddTerm(e.target.value)}
-                                        onKeyDown={(e) => { if (e.key === 'Escape') setAddOpen(false); }}
+                                        onChange={(e) => {
+                                            const text = e.target.value;
+                                            setAddNote(null);
+                                            // A separator means the previous token is finished: add it now.
+                                            if (/[\s,;]/.test(text)) processAddText(text, false);
+                                            else setAddTerm(text);
+                                        }}
+                                        onPaste={(e) => {
+                                            const pasted = e.clipboardData.getData('text');
+                                            if (!pasted.trim()) return;
+                                            e.preventDefault();
+                                            processAddText(addTerm + pasted, true);
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Escape') setAddOpen(false);
+                                            else if (e.key === 'Enter' && addTerm.trim()) processAddText(addTerm, true);
+                                        }}
                                         className="w-full bg-raised border border-rule rounded-control pl-9 pr-8 py-2 text-body text-ink focus:outline-none focus-visible:outline-none! focus:border-accent placeholder-ink-3 transition-colors duration-150 ease-spring"
                                     />
                                     {addTerm && (
@@ -1197,9 +1332,12 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                                         </button>
                                     )}
                                 </div>
+                                {addNote && (
+                                    <p className={`mt-2 text-mini ${addNote.ok ? 'text-ok' : 'text-bad'}`}>{addNote.text}</p>
+                                )}
                                 {addTerm.trim() && (
                                     <div className="mt-2 max-h-32 overflow-y-auto custom-scrollbar flex flex-wrap gap-1.5">
-                                        {addResults.length === 0 && (
+                                        {addResults.length === 0 && !addNote && !/[\s,;]$/.test(addTerm) && (
                                             <span className="text-mini text-ink-3">No matching course</span>
                                         )}
                                         {addResults.map(code => (
@@ -1489,9 +1627,8 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                         <span className="px-2.5 py-1 rounded-pill bg-rule-soft"><strong className="text-ink">{summary.count}</strong> {summary.count === 1 ? 'course' : 'courses'}</span>
                         <span className="px-2.5 py-1 rounded-pill bg-rule-soft"><strong className="text-ink">{summary.credits}</strong> credits</span>
                         <span className="px-2.5 py-1 rounded-pill bg-rule-soft"><strong className="text-ink">{summary.classDays}</strong> class {summary.classDays === 1 ? 'day' : 'days'}</span>
-                        {summary.range && <span className="px-2.5 py-1 rounded-pill bg-rule-soft">{summary.range}</span>}
                         {summary.freeDays.length > 0 && (
-                            <span className="px-2.5 py-1 rounded-pill bg-rule-soft">Free: <strong className="text-ink">{summary.freeDays.join(', ')}</strong></span>
+                            <span className="px-2.5 py-1 rounded-pill bg-rule-soft">Free: <strong className="text-ink">{summary.freeDays.join(' · ')}</strong></span>
                         )}
                     </div>
                 )}
@@ -1579,7 +1716,15 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                                     {daySchedules[day]?.map((item, i) => (
                                         <div
                                             key={i}
-                                            className={`absolute inset-x-0 mx-0.5 rounded-control shadow-rest p-1 text-mini text-accent-ink border border-accent-ink/20 flex flex-col justify-center items-center transition-transform duration-150 ease-spring cursor-default group overflow-hidden ${item.color} ${item.isPreview
+                                            title={!item.isGap && !item.isPreview && item.course.section !== 'Custom'
+                                                ? `${item.course.courseCode} · Sec ${item.course.section} · ${item.course.facultyCode || 'TBA'} · ${item.course.room || 'TBA'} · ${item.course.seat ?? '—'} seats — click to change section`
+                                                : undefined}
+                                            onClick={(e) => {
+                                                if (item.isGap || item.isPreview || item.course.section === 'Custom') return;
+                                                const r = e.currentTarget.getBoundingClientRect();
+                                                setSwapMenu({ course: item.course, rect: { top: r.top, bottom: r.bottom, left: r.left } });
+                                            }}
+                                            className={`course-block absolute inset-x-0 mx-0.5 rounded-control shadow-rest p-1 text-mini text-accent-ink border border-accent-ink/20 flex flex-col justify-center items-center transition-transform duration-150 ease-spring ${!item.isGap && !item.isPreview && item.course.section !== 'Custom' ? 'cursor-pointer' : 'cursor-default'} group overflow-hidden ${item.color} ${item.isPreview
                                                 ? 'opacity-50 border-dashed border-ink-3/50 pointer-events-none'
                                                 : item.isGap ? 'z-0' : 'hover:scale-[1.02] hover:z-20'
                                                 }`}
@@ -1637,7 +1782,13 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                                                             </div>
                                                         </div>
                                                     )}
-                                                    <div className="font-bold leading-tight text-center truncate w-full">{item.course.courseCode}</div>
+                                                    <div className={`leading-tight text-center truncate w-full ${item.course.section === 'Custom' ? 'font-bold' : 'text-lead font-extrabold tracking-tight'}`}>
+                                                        {item.course.courseCode}
+                                                        {item.course.section !== 'Custom' && <span className="font-bold opacity-80"> · {item.course.section}</span>}
+                                                        {item.course.section !== 'Custom' && isLabCode(item.course.courseCode) && (
+                                                            <span className="ml-1 align-middle px-1 py-px rounded-chip bg-black/25 text-[8px] font-bold tracking-wide">LAB</span>
+                                                        )}
+                                                    </div>
                                                     {item.course.section === 'Custom' ? (
                                                         <div className="flex flex-col items-center w-full">
                                                             <div className="text-micro opacity-80 text-center truncate w-full mt-0.5">
@@ -1660,9 +1811,13 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
                                                         </div>
                                                     ) : (
                                                         <>
-                                                            <div className="text-mini font-extrabold text-center truncate w-full opacity-90">{item.course.facultyCode}</div>
-                                                            <div className="text-micro opacity-80 text-center truncate w-full">Sec {item.course.section}</div>
-                                                            <div className="hidden sm:block text-[8px] opacity-60 text-center uppercase tracking-wide group-hover:opacity-100 transition-opacity duration-150 ease-spring truncate w-full">{item.course.room}</div>
+                                                            <div className="cb-fac text-body font-medium leading-tight text-center truncate w-full opacity-85">{item.course.facultyCode}</div>
+                                                            {item.course.room && (
+                                                                <div className="cb-room mt-1.5 inline-flex items-center gap-1 max-w-full px-1.5 py-0.5 rounded-pill bg-black/20 text-micro font-medium">
+                                                                    <FaMapMarkerAlt size={8} className="shrink-0" />
+                                                                    <span className="truncate">{item.course.room}</span>
+                                                                </div>
+                                                            )}
                                                         </>
                                                     )}
                                                 </>
@@ -1708,6 +1863,81 @@ function ScheduleView({ courses, allCourses, savedCourses, starredCourses, toggl
             </div>
 
 
+
+            {/* Section swapper — portalled to <body> so no panel's overflow can clip it */}
+            {swapMenu && typeof document !== 'undefined' && createPortal(
+                (() => {
+                    const sections = allRows
+                        .filter(r => r.courseCode === swapMenu.course.courseCode)
+                        .sort((a, b) => Number(a.section) - Number(b.section));
+                    const MENU_W = 310;
+                    const MENU_H = 300;
+                    const left = Math.max(8, Math.min(swapMenu.rect.left, window.innerWidth - MENU_W - 8));
+                    const below = swapMenu.rect.bottom + 6;
+                    const top = below + MENU_H > window.innerHeight ? Math.max(8, swapMenu.rect.top - MENU_H - 6) : below;
+                    const current = selectedCourses.find(c => c.courseCode === swapMenu.course.courseCode);
+                    return (
+                        <div
+                            data-swap-menu
+                            className="fixed z-[120] w-[310px] rounded-control border border-rule bg-raised shadow-float overflow-hidden"
+                            style={{ left, top, maxHeight: MENU_H }}
+                        >
+                            <div className="flex items-center justify-between px-3 py-2 border-b border-rule">
+                                <span className="text-body font-semibold text-ink">{swapMenu.course.courseCode} · change section</span>
+                                <button
+                                    onClick={() => { setSwapMenu(null); setHoveredCourse(null); }}
+                                    aria-label="Close"
+                                    className="text-ink-3 hover:text-ink transition-colors duration-150 ease-spring"
+                                >
+                                    <FaTimes size={11} />
+                                </button>
+                            </div>
+                            <ul className="overflow-y-auto custom-scrollbar p-1.5 flex flex-col gap-1" style={{ maxHeight: MENU_H - 41 }}>
+                                {sections.map(sec => {
+                                    const isCurrent = current?.id === sec.id;
+                                    const reason = isCurrent ? null : swapBlockReason(sec);
+                                    return (
+                                        <li key={sec.id}>
+                                            <button
+                                                disabled={!!reason}
+                                                onMouseEnter={() => { if (!isCurrent && !reason) setHoveredCourse(sec); }}
+                                                onMouseLeave={() => setHoveredCourse(prev => prev?.id === sec.id ? null : prev)}
+                                                onClick={() => {
+                                                    if (isCurrent) { setSwapMenu(null); return; }
+                                                    handleCourseSelect(sec);
+                                                    setSwapMenu(null);
+                                                    setHoveredCourse(null);
+                                                }}
+                                                className={`w-full text-left px-2.5 py-2 rounded-control border transition-colors duration-150 ease-spring ${isCurrent
+                                                    ? 'bg-accent/15 border-accent/40'
+                                                    : reason
+                                                        ? 'bg-rule-soft border-transparent opacity-45 cursor-not-allowed'
+                                                        : 'bg-rule-soft border-transparent hover:bg-rule cursor-pointer'}`}
+                                            >
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className={`text-body font-semibold ${isCurrent ? 'text-accent' : 'text-ink'}`}>
+                                                        Sec {sec.section} <span className="font-medium text-ink-2">· {sec.facultyCode || 'TBA'}</span>
+                                                    </span>
+                                                    {isCurrent ? (
+                                                        <span className="flex items-center gap-1 text-micro font-bold text-accent"><FaCheck size={9} /> Current</span>
+                                                    ) : (
+                                                        <span className={`flex items-center gap-1 text-mini font-medium tabular font-mono ${seatAvailabilityColor(sec.seat)}`}>
+                                                            <FaChair size={10} className="opacity-70" /> {sec.seat ?? '—'}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="text-mini text-ink-3 mt-0.5">{sec.time} · {sec.room || 'TBA'}</div>
+                                                {reason && <div className="text-micro text-bad mt-0.5">{reason}</div>}
+                                            </button>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </div>
+                    );
+                })(),
+                document.body
+            )}
         </div>
     );
 }

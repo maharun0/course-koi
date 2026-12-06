@@ -329,3 +329,21 @@ textarea:focus-visible,
     transition-duration: 0.01ms !important;
   }
 }
+
+
+/* Schedule blocks adapt to the space they actually get: the room pill goes first
+   when a block is short, then the faculty line when it is very short. Anything dropped is
+   still in the block's hover tooltip. */
+.course-block {
+  container-type: size;
+}
+@container (max-height: 58px) {
+  .cb-room {
+    display: none;
+  }
+}
+@container (max-height: 34px) {
+  .cb-fac {
+    display: none;
+  }
+}
