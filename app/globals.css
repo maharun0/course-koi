@@ -347,6 +347,31 @@ textarea:focus-visible,
     display: none;
   }
 }
+/* Narrow columns (tablets, split screens): shrink the type and put the section on its
+   own line instead of truncating the course code. */
+@container (max-width: 118px) {
+  .cb-title {
+    font-size: 12px;
+    line-height: 15px;
+    letter-spacing: -0.02em;
+    white-space: normal !important;
+  }
+  .cb-title .cb-sec {
+    display: block;
+    font-size: 10px;
+  }
+  .cb-fac {
+    font-size: 11px;
+  }
+}
+@container (max-width: 86px) {
+  .cb-title {
+    font-size: 11px;
+  }
+  .cb-room {
+    display: none;
+  }
+}
 
 /* ---------------------------------------------------------------------- */
 /* First-visit welcome dialog                                              */

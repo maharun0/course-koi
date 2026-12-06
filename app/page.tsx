@@ -8,6 +8,7 @@ import PriorityModal from '@/components/course-filter/PriorityModal';
 import Sidebar from '@/components/course-filter/Sidebar';
 import NotificationBell from '@/components/NotificationBell';
 import WelcomeFlow from '@/components/welcome/WelcomeDialog';
+import CatPeek from '@/components/CatPeek';
 import { CourseListMode } from '@/components/course-filter/courseListMode';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import ScheduleView from '@/components/course-filter/ScheduleView';
@@ -18,7 +19,7 @@ import { CourseRow } from '@/types/course';
 import { shortUpdatedLabel } from '@/utils/courseDisplay';
 import Shuffle from '@/components/Shuffle';
 import Image from 'next/image';
-import { FaGithub, FaList, FaCalendarAlt, FaBars, FaRoute } from 'react-icons/fa';
+import { FaGithub, FaList, FaCalendarAlt, FaBars, FaRoute, FaPlayCircle } from 'react-icons/fa';
 import { TbLayoutSidebarLeftExpand, TbLayoutSidebarLeftCollapse } from 'react-icons/tb';
 
 function CourseKoiApp() {
@@ -264,6 +265,15 @@ function CourseKoiApp() {
         {/* Right cluster — view switcher, then the external link */}
         <div className="ml-auto flex items-center gap-2 lg:gap-3 shrink-0">
 
+          <button
+            onClick={replayWelcome}
+            title="Help: replay the quick tour"
+            aria-label="Help: replay the quick tour"
+            className="h-9 flex items-center gap-2 px-3 rounded-control border border-rule text-body font-medium text-ink-2 hover:text-ink hover:bg-rule-soft transition-colors duration-150 ease-spring cursor-pointer shrink-0"
+          >
+            <FaPlayCircle size={14} className="text-accent shrink-0" />
+            <span className="hidden xl:inline">Help</span>
+          </button>
           <NotificationBell onReplayWelcome={replayWelcome} />
 
           <a
@@ -349,6 +359,14 @@ function CourseKoiApp() {
             </div>
 
             <div className="md:hidden flex items-center gap-2 shrink-0">
+            <button
+              onClick={replayWelcome}
+              title="Help: replay the quick tour"
+              aria-label="Help: replay the quick tour"
+              className="shrink-0 flex items-center justify-center w-9 h-9 rounded-control border border-rule text-accent hover:bg-rule-soft transition-colors duration-150 ease-spring cursor-pointer"
+            >
+              <FaPlayCircle size={15} />
+            </button>
             <NotificationBell onReplayWelcome={replayWelcome} />
             {/* GitHub — mobile only here (top row, right corner); desktop version lives in the second row below */}
             <a
@@ -461,6 +479,7 @@ function CourseKoiApp() {
         }}
         setShowDialog={setShowDialog}
       />
+      <CatPeek />
     </div>
   );
 }

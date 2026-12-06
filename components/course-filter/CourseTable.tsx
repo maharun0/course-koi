@@ -107,7 +107,7 @@ function CourseTable({
                       </div>
                     </td>
                     <td className="px-2 py-1 whitespace-nowrap text-mini text-ink-2 tabular font-mono">{r.section}</td>
-                    <td className="px-2 py-1 whitespace-nowrap text-mini text-ink-2">{r.facultyCode}</td>
+                    <td className="px-2 py-1 whitespace-nowrap text-mini font-semibold text-accent">{r.facultyCode}</td>
                     <td className={`px-2 py-1 whitespace-nowrap text-mini text-ink-2 truncate overflow-hidden ${widths.timeTruncate}`} title={r.time}>{r.time}</td>
                     <td className="px-2 py-1 whitespace-nowrap text-mini text-ink-2">{r.room}</td>
                     <td className="px-2 py-1 whitespace-nowrap text-mini text-ink-2 tabular font-mono">{r.seat}</td>

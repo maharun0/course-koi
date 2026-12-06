@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FaSearch, FaCalendarCheck, FaLock, FaExchangeAlt, FaChair, FaSave,
-  FaStar, FaBook, FaCheck, FaMinus, FaTimes, FaClipboardList, FaCompass,
+  FaStar, FaBook, FaCheck, FaMinus, FaTimes, FaClipboardList, FaCompass, FaHandPointer,
 } from 'react-icons/fa';
 import { AllCoursesIcon, CourseListMode } from '@/components/course-filter/courseListMode';
 import { isFirstVisit, WELCOME_SEEN_KEY } from '@/hooks/useFirstVisit';
@@ -70,6 +70,9 @@ export default function WelcomeFlow({
       setLocked(false);
       setOpen(true);
     } else if (isFirstVisit()) {
+      // Remembered the moment it is shown, so a reload mid-way never repeats it.
+      // It can still be replayed from the bell menu.
+      try { localStorage.setItem(WELCOME_SEEN_KEY, '1'); } catch { /* storage blocked */ }
       setLocked(true);
       setOpen(true);
     }
@@ -102,9 +105,6 @@ export default function WelcomeFlow({
 
   const finish = () => {
     applyMode();
-    if (locked) {
-      try { localStorage.setItem(WELCOME_SEEN_KEY, '1'); } catch { /* storage blocked */ }
-    }
     setOpen(false);
   };
 
@@ -240,10 +240,10 @@ function PageIntro() {
 /* ── Page 2 ─────────────────────────────────────────────────────────────── */
 
 const KEY: [string, string][] = [
-  ['Course · section', 'Bold, top line'],
-  ['Faculty initials', 'Lighter, below'],
-  ['Room', 'The pill at the bottom'],
-  ['Colour', 'One per course; its lab matches'],
+  ['Course and section', 'the bold top line'],
+  ['Faculty initials', 'just below it'],
+  ['Room', 'the pill at the bottom'],
+  ['Colour', 'one per course, and its lab matches'],
 ];
 
 const SEATS = [
@@ -252,24 +252,56 @@ const SEATS = [
   { label: 'Under 5 seats', color: 'bg-bad', text: 'text-bad', width: '16%' },
 ];
 
+function Marker({ n, side, className = '' }: { n: number; side: 'left' | 'right'; className?: string }) {
+  return (
+    <span
+      className={`cell-enter absolute ${side === 'right' ? '-right-[34px] top-1/2 -translate-y-1/2' : '-left-[28px]'} ${className} w-5 h-5 rounded-pill bg-accent text-accent-ink text-micro font-bold flex items-center justify-center ring-2 ring-raised`}
+      style={{ ['--i' as string]: String(n + 4) }}
+    >
+      {n}
+    </span>
+  );
+}
+
 function PageReading() {
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
-      <section>
-        <h3 className={SECTION_LABEL}>Anatomy of a block</h3>
-        <div className="cell-enter rounded-chip bg-cat-4 text-white px-3 py-2.5 w-44 shadow-rest">
-          <p className="text-body font-semibold leading-tight">EEE141 · 11</p>
-          <p className="text-mini opacity-85 mt-0.5">AbO</p>
-          <span className="inline-block mt-1.5 rounded-pill bg-white/20 px-2 text-micro font-mono">NAC 502</span>
-        </div>
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 mt-3">
-          {KEY.map(([term, desc], i) => (
-            <div key={term} className="cell-enter" style={{ ['--i' as string]: String(i + 2) }}>
-              <dt className="text-mini font-semibold text-ink">{term}</dt>
-              <dd className="text-mini text-ink-3">{desc}</dd>
+      <section className="flex flex-col gap-5">
+        <div>
+          <h3 className={SECTION_LABEL}>Anatomy of a block</h3>
+          <div className="relative ml-7 mr-10 mt-2 mb-1 max-w-[240px]">
+            <div className="cell-enter rounded-chip bg-cat-4 text-white px-4 py-4 shadow-hover flex flex-col gap-3">
+              <p className="relative text-lead font-semibold leading-tight">
+                EEE141 · 11
+                <Marker n={1} side="right" />
+              </p>
+              <p className="relative text-body opacity-90">
+                AbO
+                <Marker n={2} side="right" />
+              </p>
+              <div className="relative">
+                <span className="rounded-pill bg-white/20 px-2.5 py-0.5 text-mini font-mono">NAC 502</span>
+                <Marker n={3} side="right" />
+              </div>
             </div>
-          ))}
-        </dl>
+            <Marker n={4} side="left" className="top-1/2 -translate-y-1/2" />
+          </div>
+          <ol className="mt-3 flex flex-col gap-1.5">
+            {KEY.map(([term, desc], i) => (
+              <li key={term} className="cell-enter flex items-baseline gap-2.5" style={{ ['--i' as string]: String(i + 2) }}>
+                <span className="w-4 h-4 shrink-0 translate-y-0.5 rounded-pill bg-accent/15 text-accent text-micro font-bold flex items-center justify-center">{i + 1}</span>
+                <span className="text-mini text-ink-2"><strong className="font-semibold text-ink">{term}</strong> · {desc}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+
+        <div className="cell-enter flex items-start gap-3 rounded-control border border-accent/30 bg-accent/10 px-3 py-2.5" style={{ ['--i' as string]: '10' }}>
+          <FaHandPointer size={14} className="text-accent mt-0.5 shrink-0" />
+          <p className="text-mini text-ink-2">
+            <strong className="font-semibold text-ink">Tip:</strong> click a section to add it, or drag it from the list onto the schedule and drop it anywhere. It lands in its own slot.
+          </p>
+        </div>
       </section>
 
       <div className="flex flex-col gap-6">
